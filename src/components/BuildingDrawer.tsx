@@ -41,7 +41,10 @@ import type {
 } from '../types/game';
 import {
   formatCountdown,
+  getBuildingEvolutionCost,
   getBuildingUpgradeCost,
+  getCombinedPlotSpeedFactor,
+  getDirectEvolutionTargets,
   getEffectivePlotEnergyCost,
   getLandUpgradeCost,
   getNextRarity,
@@ -50,6 +53,7 @@ import {
   getPlotRarity,
   getSurvivorBonusPercentLabel,
   getSurvivorRarity,
+  getSurvivorStars,
   hasEnoughItems,
 } from '../utils/stateHelpers';
 import { ItemIcon } from './ItemIcon';
@@ -61,6 +65,7 @@ interface BuildingDrawerProps {
   onClose: () => void;
   onClearRubble: (plotIndex: number) => void;
   onOpenBuildForPlot: (plotIndex: number) => void;
+  onEvolveBuildingPlot: (plotIndex: number, targetBuildingId: BuildingId) => void;
   onUpgradePlotRarity: (plotIndex: number) => void;
   onPlantCrop: (plotIndex: number, cropId: CropId) => void;
   onHarvestCrop: (plotIndex: number) => void;
@@ -82,6 +87,7 @@ export const BuildingDrawer: React.FC<BuildingDrawerProps> = ({
   onClose,
   onClearRubble,
   onOpenBuildForPlot,
+  onEvolveBuildingPlot,
   onUpgradePlotRarity,
   onPlantCrop,
   onHarvestCrop,
@@ -626,7 +632,54 @@ export const BuildingDrawer: React.FC<BuildingDrawerProps> = ({
 
                 {building !== 'shelter' && (
                   <div className="widi-parchment-sub p-3 rounded-2xl space-y-2">
-                    <p className="text-xs font-extrabold text-[#4A2C11]">Sobrevivente Alocado</p>
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs font-extrabold text-[#4A2C11]">Sobrevivente Alocado</p>
+                      {plotRarity !== 'common' && assignedSurvivor && (
+                        <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full bg-amber-300 border border-amber-700 text-[9px] font-black text-[#4A2C11] uppercase">
+                          <Sparkles className="w-2.5 h-2.5 text-amber-800" />
+                          Combo Ativo
+                        </span>
+                      )}
+                    </div>
+
+                    {/* Golden Rarity Combo Indicator */}
+                    {plotRarity !== 'common' && assignedSurvivor && (
+                      <div className="p-2.5 rounded-xl bg-gradient-to-r from-amber-200/95 via-yellow-100 to-amber-200/95 border-2 border-amber-600 shadow-xs space-y-1">
+                        <div className="flex items-center justify-between gap-1.5 flex-wrap">
+                          <span className="inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-wide text-amber-950">
+                            <Sparkles className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+                            COMBO DE TERRENO + PERSONAGEM ATIVO
+                          </span>
+                          <span className="px-2 py-0.5 rounded-full bg-amber-900 text-[#FFFDF7] font-mono-num text-[10px] font-black">
+                            Velocidade Total:{' '}
+                            {getCombinedPlotSpeedFactor(
+                              building,
+                              assignedSurvivor,
+                              state.plots,
+                              plotLevel,
+                              state.leaderId,
+                              plotRarity,
+                              state.museumArtifacts
+                            )}
+                            x
+                          </span>
+                        </div>
+                        <p className="text-[10px] font-extrabold text-[#5D3816]">
+                          Sinergia Terra {landMeta.landLabel} + {assignedSurvivor.name} ({getSurvivorStars(assignedSurvivor)}★): ciclos ultra-acelerados e bônus de produção acumulados!
+                        </p>
+                      </div>
+                    )}
+
+                    {plotRarity !== 'common' && !assignedSurvivor && (
+                      <div className="px-2.5 py-1.5 rounded-xl bg-amber-100/90 border border-amber-500 text-[10px] font-extrabold text-amber-950 flex items-center gap-1.5">
+                        <Sparkles className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+                        <span>
+                          Aloque um sobrevivente nesta Terra {landMeta.landLabel} para ativar o{' '}
+                          <strong>COMBO DE TERRENO + PERSONAGEM</strong>!
+                        </span>
+                      </div>
+                    )}
+
                     {assignedSurvivor ? (
                       <div className="flex items-center justify-between gap-2 p-2 rounded-xl bg-[#FFFDF7] border-2 border-[#C87D32]">
                         <div className="flex items-center gap-2 min-w-0">
@@ -637,10 +690,13 @@ export const BuildingDrawer: React.FC<BuildingDrawerProps> = ({
                             className="w-7 h-7 rounded-full object-cover border border-[#8C5220] shrink-0"
                           />
                           <div className="min-w-0">
-                            <div className="flex items-center gap-1.5">
+                            <div className="flex items-center gap-1.5 flex-wrap">
                               <p className="text-xs font-extrabold text-[#4A2C11] truncate">
                                 {assignedSurvivor.name}
                               </p>
+                              <span className="text-[10px] font-black text-amber-600">
+                                {'★'.repeat(getSurvivorStars(assignedSurvivor))}
+                              </span>
                               <span
                                 className={`${badgeClassFor(getSurvivorRarity(assignedSurvivor))} px-1.5 py-0.5 rounded-full text-[8px] font-black uppercase shrink-0`}
                               >
@@ -684,6 +740,9 @@ export const BuildingDrawer: React.FC<BuildingDrawerProps> = ({
                                 <span className="text-xs font-bold text-[#4A2C11] truncate">
                                   {s.name}
                                 </span>
+                                <span className="text-[10px] font-black text-amber-600 shrink-0">
+                                  {'★'.repeat(getSurvivorStars(s))}
+                                </span>
                                 <span
                                   className={`${badgeClassFor(sr)} px-1.5 py-0.5 rounded-full text-[8px] font-black uppercase shrink-0`}
                                 >
@@ -699,6 +758,80 @@ export const BuildingDrawer: React.FC<BuildingDrawerProps> = ({
                   </div>
                 )}
               </div>
+
+              {/* Direct Evolution to Advanced Level 3-5 Structures (keeps level, rarity, and 100% invested cost) */}
+              {getDirectEvolutionTargets(building).length > 0 && (
+                <div className="widi-card-rare p-3 rounded-2xl space-y-2.5 border-2 border-amber-500">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className="text-xs font-extrabold text-[#4A2C11] flex items-center gap-1.5">
+                      <ArrowUpCircle className="w-4 h-4 text-amber-700 shrink-0" />
+                      <span>Substituir / Evoluir p/ Estrutura Avançada</span>
+                    </span>
+                    <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full widi-rarity-badge-epic text-[9px] font-black uppercase">
+                      <Sparkles className="w-2.5 h-2.5" />
+                      NOVO / AVANÇADO
+                    </span>
+                  </div>
+                  <p className="text-[11px] font-bold text-[#5D3816]">
+                    Evolua este lote diretamente sem demolir: <strong>100% dos recursos investidos</strong> são abatidos do custo e o Nível/Solo/Sobrevivente são mantidos!
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {getDirectEvolutionTargets(building).map((targetId) => {
+                      const targetCfg = BUILDINGS[targetId];
+                      const unlocked = state.level >= targetCfg.requiredLevel;
+                      const evoCost = getBuildingEvolutionCost(
+                        building,
+                        targetId,
+                        plotLevel,
+                        state.leaderId
+                      );
+                      const canAffordEvo = hasEnoughItems(state.inventory, evoCost);
+
+                      return (
+                        <div
+                          key={targetId}
+                          className="p-2.5 rounded-xl bg-[#FFFDF7] border border-[#C87D32] flex flex-col justify-between gap-2"
+                        >
+                          <div className="space-y-1">
+                            <div className="flex items-center justify-between gap-1">
+                              <span className="text-xs font-extrabold text-[#4A2C11]">
+                                {targetCfg.name}
+                              </span>
+                              <span className="text-[9px] font-mono-num font-black text-emerald-800">
+                                Nv.{targetCfg.requiredLevel}+
+                              </span>
+                            </div>
+                            <p className="text-[10px] font-medium text-[#6B421B]">
+                              {targetCfg.shortDesc}
+                            </p>
+                          </div>
+                          <div className="space-y-1.5 pt-1 border-t border-[#EBD4AE]">
+                            {renderCostList(evoCost)}
+                            <button
+                              type="button"
+                              onClick={() => onEvolveBuildingPlot(plot.index, targetId)}
+                              disabled={!unlocked || !canAffordEvo}
+                              className="btn-tactile w-full py-1.5 px-2.5 rounded-xl widi-btn-amber disabled:opacity-45 font-extrabold text-[11px] flex items-center justify-center gap-1 cursor-pointer disabled:cursor-not-allowed"
+                            >
+                              {!unlocked ? (
+                                <>
+                                  <Lock className="w-3 h-3" />
+                                  <span>Requer Nível {targetCfg.requiredLevel}</span>
+                                </>
+                              ) : (
+                                <>
+                                  <ArrowUpCircle className="w-3.5 h-3.5" />
+                                  <span>Evoluir p/ {targetCfg.name}</span>
+                                </>
+                              )}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
               {/* Demolish */}
               <button

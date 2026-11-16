@@ -41,6 +41,7 @@ import {
   getPlotLevel,
   getPlotRarity,
   getSurvivorRarity,
+  getSurvivorStars,
   hasEnoughItems,
 } from '../utils/stateHelpers';
 import { ItemIcon } from '../components/ItemIcon';
@@ -1156,7 +1157,10 @@ export const IsometricBaseCanvas: React.FC<IsometricBaseCanvasProps> = ({
         (s) => !s.expeditionId && s.assignedPlotIndex === null
       );
       const sig = `${leaderIdRef.current}|${idleSurvivors
-        .map((s) => `${s.id}:${s.survivorClass}:${getSurvivorRarity(s)}`)
+        .map(
+          (s) =>
+            `${s.id}:${s.survivorClass}:${getSurvivorRarity(s)}:S${getSurvivorStars(s)}`
+        )
         .join(',')}`;
       if (sig === lastWanderSignature) return;
       lastWanderSignature = sig;
@@ -1165,7 +1169,9 @@ export const IsometricBaseCanvas: React.FC<IsometricBaseCanvasProps> = ({
       const leaderKey = `leader:${leaderIdRef.current}`;
       desiredKeys.add(leaderKey);
       idleSurvivors.forEach((s) => {
-        desiredKeys.add(`surv:${s.id}:${s.survivorClass}:${getSurvivorRarity(s)}`);
+        desiredKeys.add(
+          `surv:${s.id}:${s.survivorClass}:${getSurvivorRarity(s)}:S${getSurvivorStars(s)}`
+        );
       });
 
       // Remove only agents no longer wandering so active walkers don't snap
@@ -1193,7 +1199,8 @@ export const IsometricBaseCanvas: React.FC<IsometricBaseCanvasProps> = ({
       const startNodes = ['order_board', 'airship', 'bridge', 'g_1_2', 'g_3_2', 'g_2_1'];
       idleSurvivors.forEach((s, idx) => {
         const survRarity = getSurvivorRarity(s);
-        const key = `surv:${s.id}:${s.survivorClass}:${survRarity}`;
+        const survStars = getSurvivorStars(s);
+        const key = `surv:${s.id}:${s.survivorClass}:${survRarity}:S${survStars}`;
         if (!wandererMap.has(key)) {
           const rig = buildChibiAvatar(
             palette,
@@ -1201,7 +1208,8 @@ export const IsometricBaseCanvas: React.FC<IsometricBaseCanvasProps> = ({
               type: 'survivor',
               survivorClass: s.survivorClass,
             },
-            survRarity
+            survRarity,
+            survStars
           );
           wanderersGroup.add(rig.group);
           const startNode = startNodes[idx % startNodes.length];
@@ -1237,28 +1245,27 @@ export const IsometricBaseCanvas: React.FC<IsometricBaseCanvasProps> = ({
         const rig = plotRigs[i];
         if (!plot || !rig) continue;
 
-        // Rarity stays hidden under rubble until the player clears the plot
-        const revealedRarity = plot.kind === 'rubble' ? 'common' : getPlotRarity(plot);
+        const plotRarity = getPlotRarity(plot);
+
+        // Glowing sapphire (Rare) and purple/gold (Epic) borders on the 3D terrain curb
+        rig.curbMesh.material =
+          plotRarity === 'epic'
+            ? palette.epicCurb
+            : plotRarity === 'rare'
+              ? palette.rareCurb
+              : plot.kind === 'rubble'
+                ? palette.sandRim
+                : palette.commonCurb;
 
         if (plot.kind === 'rubble') {
-          rig.curbMesh.material = palette.sandRim;
           rig.surfaceMesh.material = palette.aridSoil;
         } else if (plot.kind === 'building' && plot.buildingId === 'farm_plot') {
-          rig.curbMesh.material =
-            revealedRarity === 'epic'
-              ? palette.epicCurb
-              : revealedRarity === 'rare'
-                ? palette.rareCurb
-                : palette.commonCurb;
           rig.surfaceMesh.material = palette.plowedSoil;
-        } else if (revealedRarity === 'epic') {
-          rig.curbMesh.material = palette.epicCurb;
+        } else if (plotRarity === 'epic') {
           rig.surfaceMesh.material = palette.epicOasisGrass;
-        } else if (revealedRarity === 'rare') {
-          rig.curbMesh.material = palette.rareCurb;
+        } else if (plotRarity === 'rare') {
           rig.surfaceMesh.material = palette.rareGrass;
         } else {
-          rig.curbMesh.material = palette.commonCurb;
           rig.surfaceMesh.material = palette.meadowGrass;
         }
 
@@ -1266,7 +1273,8 @@ export const IsometricBaseCanvas: React.FC<IsometricBaseCanvasProps> = ({
           ? survivorMap.get(plot.assignedSurvivorId)
           : undefined;
         const assignedRarity = assigned ? getSurvivorRarity(assigned) : '';
-        const signature = `${plot.kind}|${revealedRarity}|${plot.rubbleVariant}|${plot.buildingId ?? ''}|${plot.crop?.cropId ?? ''}|${assigned?.survivorClass ?? ''}:${assignedRarity}|${plot.stormDeposit ? 1 : 0}`;
+        const assignedStars = assigned ? getSurvivorStars(assigned) : 1;
+        const signature = `${plot.kind}|${plotRarity}|${plot.rubbleVariant}|${plot.buildingId ?? ''}|${plot.crop?.cropId ?? ''}|${assigned?.survivorClass ?? ''}:${assignedRarity}:S${assignedStars}|${plot.stormDeposit ? 1 : 0}`;
 
         if (signature !== rig.lastSignature) {
           rig.lastSignature = signature;
@@ -1283,8 +1291,8 @@ export const IsometricBaseCanvas: React.FC<IsometricBaseCanvasProps> = ({
             disposeObjectTree(child, sharedMaterials);
           }
 
-          if (plot.kind !== 'rubble' && revealedRarity !== 'common') {
-            const decor = buildPlotRarityDecor(palette, revealedRarity);
+          if (plot.kind !== 'rubble' && plotRarity !== 'common') {
+            const decor = buildPlotRarityDecor(palette, plotRarity);
             decor.group.position.y = -0.14;
             rig.contentGroup.add(decor.group);
             rig.rarityCrystals = decor.crystals;
@@ -1292,7 +1300,9 @@ export const IsometricBaseCanvas: React.FC<IsometricBaseCanvasProps> = ({
           }
 
           if (plot.kind === 'rubble') {
-            rig.contentGroup.add(buildRubbleGroup(palette, plot.rubbleVariant));
+            rig.contentGroup.add(
+              buildRubbleGroup(palette, plot.rubbleVariant, plotRarity)
+            );
           } else if (plot.kind === 'building' && plot.buildingId) {
             const hooks = buildBuildingModel(palette, plot.buildingId);
             rig.buildingHooks = hooks;
@@ -1312,7 +1322,8 @@ export const IsometricBaseCanvas: React.FC<IsometricBaseCanvasProps> = ({
                 type: 'survivor',
                 survivorClass: assigned.survivorClass,
               },
-              getSurvivorRarity(assigned)
+              getSurvivorRarity(assigned),
+              getSurvivorStars(assigned)
             );
             survRig.group.position.set(-0.74, 0, 0.72);
             survRig.group.rotation.y = 0.65;

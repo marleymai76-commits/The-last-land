@@ -1,8 +1,10 @@
 import React from 'react';
-import { ArrowUpCircle, Coins, Trash2, Warehouse, X } from 'lucide-react';
+import { ArrowUpCircle, Coins, Store, Trash2, Warehouse, X } from 'lucide-react';
 import { GAME_BALANCE, ITEMS } from '../config/gameConfig';
 import type { GameState, ItemId } from '../types/game';
 import {
+  getRoadsideBatchAmount,
+  getRoadsideSellValue,
   getSiloCapacity,
   getSiloUpgradeCost,
   getSiloUsed,
@@ -48,10 +50,14 @@ export const SiloModal: React.FC<SiloModalProps> = ({
       <h3 className="text-xs font-display font-extrabold uppercase tracking-wider text-[#8C5220]">
         {title}
       </h3>
-      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
         {ids.map((id) => {
           const count = state.inventory[id] ?? 0;
           const meta = ITEMS[id];
+          const batchAmt = getRoadsideBatchAmount(count);
+          const batchCaps = getRoadsideSellValue(id, batchAmt);
+          const singleCaps = getRoadsideSellValue(id, 1);
+
           return (
             <div
               key={id}
@@ -71,17 +77,36 @@ export const SiloModal: React.FC<SiloModalProps> = ({
                 </div>
               </div>
 
-              {count > 0 && (
-                <button
-                  type="button"
-                  onClick={() => onRecycleItem(id, 1)}
-                  title={`Vender 1 ${meta.shortName} por +1 Cap e liberar 1 espaço`}
-                  className="btn-tactile px-2 py-1 rounded-xl widi-btn-wood text-[10px] font-mono-num font-extrabold flex items-center gap-0.5 shrink-0 cursor-pointer"
-                >
-                  <Trash2 className="w-3 h-3 text-rose-700" />
-                  <span>+1</span>
-                  <Coins className="w-2.5 h-2.5 text-amber-600" />
-                </button>
+              {count > 0 ? (
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => onRecycleItem(id, batchAmt)}
+                    title={`Vender Excedente: ${batchAmt} ${meta.shortName} por +${batchCaps} Caps`}
+                    className="btn-tactile px-2.5 py-1.5 rounded-xl widi-btn-green text-[10px] font-mono-num font-extrabold flex items-center gap-1 shrink-0 cursor-pointer"
+                  >
+                    <Store className="w-3 h-3 shrink-0" />
+                    <span>
+                      Vender Excedente ({batchAmt}x → +{batchCaps}
+                    </span>
+                    <Coins className="w-2.5 h-2.5 text-amber-200 shrink-0" />
+                    <span>)</span>
+                  </button>
+
+                  {count > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => onRecycleItem(id, 1)}
+                      title={`Vender 1 ${meta.shortName} por +${singleCaps} Caps`}
+                      className="btn-tactile px-2 py-1.5 rounded-xl widi-btn-wood text-[10px] font-mono-num font-extrabold flex items-center gap-0.5 shrink-0 cursor-pointer"
+                    >
+                      <Trash2 className="w-3 h-3 text-rose-700" />
+                      <span>-1</span>
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <span className="text-[10px] font-bold text-[#9A744C] px-2">Vazio</span>
               )}
             </div>
           );

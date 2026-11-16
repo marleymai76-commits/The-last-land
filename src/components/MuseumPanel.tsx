@@ -159,12 +159,11 @@ export const MuseumPanel: React.FC<MuseumPanelProps> = ({
             </div>
             <div className="min-w-0">
               <h3 className="font-display font-extrabold text-sm sm:text-base text-[#4A2C11]">
-                Museu do Oásis · Relíquias ({bonuses.completedCount}/{bonuses.totalCount})
+                Museu de Relíquias do Oásis ({bonuses.completedCount}/{bonuses.totalCount})
               </h3>
               <p className="text-[11px] sm:text-xs font-medium text-[#7A4E24]">
-                Expedições <strong className="text-sky-700">Raras</strong> e{' '}
-                <strong className="text-purple-700">Épicas</strong> revelam fragmentos do Velho Mundo
-                ({artifactsFoundCount} encontrados).
+                Encontre relíquias nas <strong className="text-sky-700">Expedições Raras/Épicas</strong> ou nos{' '}
+                <strong className="text-purple-700">Baús & Cápsulas da Loja</strong> ({artifactsFoundCount} fragmentos descobertos).
               </p>
             </div>
           </div>
@@ -185,7 +184,7 @@ export const MuseumPanel: React.FC<MuseumPanelProps> = ({
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="text-[11px] font-extrabold text-[#8C5220] inline-flex items-center gap-1 mr-1">
                 <Sparkles className="w-3.5 h-3.5 text-amber-600" />
-                Passivos Ativos:
+                Passivos Permanentes Ativos:
               </span>
               {activeBonusPills.map((pill) => (
                 <span
@@ -198,15 +197,15 @@ export const MuseumPanel: React.FC<MuseumPanelProps> = ({
             </div>
           ) : (
             <p className="text-[11px] font-semibold text-[#7A4E24]">
-              Complete sua primeira relíquia no <strong className="text-sky-700">Mercado em Ruínas</strong> ou na{' '}
-              <strong className="text-purple-700">Usina Solar Antiga</strong> para ativar bônus permanentes na base!
+              Complete relíquias nas <strong className="text-sky-700">Expedições</strong> ou nos{' '}
+              <strong className="text-purple-700">Baús da Loja</strong> para ativar bônus passivos permanentes em toda a base!
             </p>
           )}
         </div>
       </div>
 
-      {/* Artifact Cards Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+      {/* Stylized Relic Pedestals Grid */}
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
         {artifactList.map((cfg) => {
           const collected = museumArtifacts?.[cfg.id] ?? 0;
           const isComplete = collected >= cfg.requiredFragments;
@@ -227,40 +226,73 @@ export const MuseumPanel: React.FC<MuseumPanelProps> = ({
             <div
               key={cfg.id}
               className={`${cardClass} rounded-2xl p-3.5 flex flex-col justify-between gap-2.5 ${
-                isComplete ? 'ring-2 ring-emerald-500' : ''
+                isComplete ? 'ring-2 ring-emerald-500 shadow-lg' : ''
               }`}
             >
-              <div className="flex items-start gap-3">
-                <div className="w-14 h-14 rounded-2xl bg-[#FFFDF7] border-2 border-[#C87D32] flex items-center justify-center shrink-0">
+              {/* Top Row: Rarity + Fragment Counter */}
+              <div className="flex items-center justify-between gap-1.5">
+                <span
+                  className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wide ${badgeClass}`}
+                >
+                  {RARITIES.meta[cfg.rarity].charLabel}
+                </span>
+                <span className="font-mono-num text-[11px] font-extrabold text-[#8C5220]">
+                  {collected}/{cfg.requiredFragments} frag.
+                </span>
+              </div>
+
+              {/* Stylized Visual Pedestal */}
+              <div className="relative flex flex-col items-center justify-end pt-2 pb-1">
+                {/* Aura halo behind relic */}
+                <div
+                  className={`w-16 h-16 rounded-full flex items-center justify-center border-2 transition-all ${
+                    isComplete
+                      ? cfg.rarity === 'epic'
+                        ? 'bg-gradient-to-b from-purple-100 to-amber-100 border-amber-500 shadow-[0_0_18px_rgba(245,158,11,0.55)]'
+                        : 'bg-gradient-to-b from-sky-100 to-emerald-100 border-emerald-500 shadow-[0_0_16px_rgba(16,185,129,0.45)]'
+                      : isDiscovered
+                        ? 'bg-[#FFFDF7] border-sky-400'
+                        : 'bg-[#EAD6B3] border-[#B48A5A]'
+                  }`}
+                >
                   <ArtifactArtwork id={cfg.id} discovered={isDiscovered} complete={isComplete} />
                 </div>
 
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center justify-between gap-1.5">
-                    <span
-                      className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wide ${badgeClass}`}
-                    >
-                      {RARITIES.meta[cfg.rarity].charLabel}
-                    </span>
-                    <span className="font-mono-num text-[11px] font-extrabold text-[#8C5220]">
-                      {collected}/{cfg.requiredFragments} frag.
-                    </span>
-                  </div>
-
-                  <h4 className="font-display font-extrabold text-sm sm:text-base text-[#4A2C11] mt-1 truncate">
-                    {cfg.name}
-                  </h4>
-                  <p className="text-[10px] font-bold text-[#8C5220] uppercase tracking-wider">
-                    {cfg.eraTag}
-                  </p>
+                {/* Stepped Stone/Gold Pedestal Base with Socketed Fragment Gems */}
+                <div className="w-24 h-3 rounded-t-md bg-gradient-to-b from-[#D7B382] to-[#A67038] border-2 border-b-0 border-[#6B421B] -mt-1 flex items-center justify-center gap-1.5">
+                  {Array.from({ length: cfg.requiredFragments }).map((_, idx) => {
+                    const filled = idx < collected;
+                    return (
+                      <span
+                        key={idx}
+                        className={`w-2 h-2 rounded-full border ${
+                          filled
+                            ? cfg.rarity === 'epic'
+                              ? 'bg-amber-300 border-purple-900 shadow-[0_0_4px_#f59e0b]'
+                              : 'bg-sky-300 border-sky-900 shadow-[0_0_4px_#38bdf8]'
+                            : 'bg-[#5A3514] border-[#3E240D]'
+                        }`}
+                      />
+                    );
+                  })}
                 </div>
+                <div className="w-28 h-2.5 rounded-b-lg bg-gradient-to-b from-[#8C5220] to-[#5D3411] border-2 border-[#4A2C11] shadow" />
               </div>
 
-              <p className="text-xs text-[#7A4E24] leading-relaxed">{cfg.description}</p>
+              {/* Title & Description */}
+              <div className="text-center space-y-0.5">
+                <h4 className="font-display font-extrabold text-sm sm:text-base text-[#4A2C11] truncate">
+                  {cfg.name}
+                </h4>
+                <p className="text-[10px] font-bold text-[#8C5220] uppercase tracking-wider">
+                  {cfg.eraTag}
+                </p>
+                <p className="text-[11px] text-[#6B421B] leading-snug pt-0.5">{cfg.description}</p>
+              </div>
 
-              {/* Progress Bar */}
-              <div className="space-y-1.5">
-                <div className="h-2.5 w-full rounded-full bg-[#E5CCA3] border border-[#8C5220] overflow-hidden">
+              {/* Progress Bar + Permanent Passive Bonus */}
+              <div className="space-y-1.5 pt-1">
+                <div className="h-2 w-full rounded-full bg-[#E5CCA3] border border-[#8C5220] overflow-hidden">
                   <div
                     className={`h-full transition-all duration-300 ${
                       isComplete
@@ -273,24 +305,23 @@ export const MuseumPanel: React.FC<MuseumPanelProps> = ({
                   />
                 </div>
 
-                {/* Passive Bonus Footer */}
                 <div
-                  className={`px-2.5 py-1.5 rounded-xl border text-xs font-extrabold flex items-center justify-between gap-2 ${
+                  className={`px-2.5 py-1.5 rounded-xl border text-xs font-extrabold flex items-center justify-between gap-1.5 ${
                     isComplete
                       ? 'bg-emerald-100 border-emerald-600 text-emerald-900'
                       : 'bg-[#FFFDF7] border-[#C87D32] text-[#8C5220]'
                   }`}
                 >
-                  <span className="flex items-center gap-1.5 min-w-0 truncate">
+                  <span className="flex items-center gap-1 min-w-0 truncate">
                     {isComplete ? (
-                      <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
                     ) : (
                       <Sparkles className="w-3.5 h-3.5 text-amber-600 shrink-0" />
                     )}
                     <span className="truncate">{cfg.bonusLabel}</span>
                   </span>
-                  <span className="text-[10px] uppercase tracking-wide shrink-0">
-                    {isComplete ? 'Ativo' : 'Bloqueado'}
+                  <span className="text-[9px] uppercase tracking-wide shrink-0 px-1.5 py-0.5 rounded bg-black/5">
+                    {isComplete ? 'Ativo' : 'Passivo'}
                   </span>
                 </div>
               </div>

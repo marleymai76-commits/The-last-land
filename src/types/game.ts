@@ -138,6 +138,7 @@ export interface SurvivorState {
   survivorClass: SurvivorClass;
   rarity?: Rarity; // common (Simples), rare (Raro), epic (Épico)
   level: number;
+  stars?: number; // 1..5 star rank (★ to ★★★★★)
   assignedPlotIndex: number | null;
   expeditionId: string | null;
 }

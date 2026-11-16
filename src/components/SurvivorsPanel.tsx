@@ -4,6 +4,7 @@ import {
   Compass,
   Radio,
   Sparkles,
+  Star,
   UserCheck,
   UserMinus,
   Users,
@@ -18,11 +19,13 @@ import {
   SURVIVOR_CLASSES,
   SURVIVOR_PORTRAITS,
 } from '../config/gameConfig';
-import type { GameState, Rarity, SurvivorClass, SurvivorState } from '../types/game';
+import type { GameState, Rarity, SurvivorState } from '../types/game';
 import {
   computeSurvivorCapacity,
   getSurvivorBonusPercentLabel,
   getSurvivorRarity,
+  getSurvivorStars,
+  getSurvivorStarUpgradeCost,
   getSurvivorTrainingCost,
 } from '../utils/stateHelpers';
 import { ItemIcon } from './ItemIcon';
@@ -36,6 +39,7 @@ interface SurvivorsPanelProps {
     e: React.MouseEvent<HTMLButtonElement>
   ) => SurvivorState | null;
   onTrainSurvivor: (survivorId: string, e: React.MouseEvent<HTMLButtonElement>) => void;
+  onPromoteSurvivorStar: (survivorId: string, e: React.MouseEvent<HTMLButtonElement>) => void;
   onGoToExpeditions: () => void;
 }
 
@@ -66,6 +70,7 @@ export const SurvivorsPanel: React.FC<SurvivorsPanelProps> = ({
   onAssignSurvivor,
   onRadioRecruit,
   onTrainSurvivor,
+  onPromoteSurvivorStar,
   onGoToExpeditions,
 }) => {
   const [revealState, setRevealState] = useState<
@@ -83,6 +88,7 @@ export const SurvivorsPanel: React.FC<SurvivorsPanelProps> = ({
   const capacity = computeSurvivorCapacity(state.plots);
   const canRecruitMore = state.survivors.length < capacity;
   const maxSurvivorLevel = GAME_BALANCE.economy.survivorTraining.maxLevel;
+  const maxSurvivorStars = GAME_BALANCE.economy.survivorTraining.maxStars;
   const { capsCost, blueprintCost, odds } = RARITIES.radioRecruit;
 
   const canPayCaps = canRecruitMore && state.inventory.caps >= capsCost;
@@ -165,6 +171,23 @@ export const SurvivorsPanel: React.FC<SurvivorsPanelProps> = ({
                 state.inventory.caps >= trainCost.caps &&
                 state.inventory.bread >= trainCost.bread;
 
+              const stars = getSurvivorStars(survivor);
+              const isMaxStars = stars >= maxSurvivorStars;
+              const starCost = getSurvivorStarUpgradeCost(stars);
+              const canPromoteStar = Boolean(
+                !isMaxStars &&
+                  starCost &&
+                  state.inventory.caps >= starCost.caps &&
+                  (state.inventory.blueprint ?? 0) >= starCost.blueprint
+              );
+              const nextStarNumber = stars + 1;
+              const rarityPromotionHint =
+                nextStarNumber === 3 && rarity === 'common'
+                  ? ' · Evolui p/ RARO!'
+                  : nextStarNumber === 5 && rarity !== 'epic'
+                    ? ' · Evolui p/ ÉPICO!'
+                    : '';
+
               return (
                 <div
                   key={survivor.id}
@@ -172,18 +195,42 @@ export const SurvivorsPanel: React.FC<SurvivorsPanelProps> = ({
                 >
                   <div className="space-y-2.5 min-w-0">
                     <div className="flex items-start gap-3 min-w-0">
-                      <div className="relative shrink-0">
-                        <div className={`p-[3px] rounded-2xl ${frame.ring}`}>
-                          <img
-                            src={SURVIVOR_PORTRAITS[survivor.survivorClass]}
-                            alt={survivor.name}
-                            referrerPolicy="no-referrer"
-                            className="w-15 h-15 rounded-[13px] object-cover bg-[#FFF7E6] block"
-                          />
+                      {/* Portrait + Visual Star Rank (★) directly below the portrait */}
+                      <div className="flex flex-col items-center gap-1.5 shrink-0">
+                        <div className="relative">
+                          <div className={`p-[3px] rounded-2xl ${frame.ring}`}>
+                            <img
+                              src={SURVIVOR_PORTRAITS[survivor.survivorClass]}
+                              alt={survivor.name}
+                              referrerPolicy="no-referrer"
+                              className="w-15 h-15 rounded-[13px] object-cover bg-[#FFF7E6] block"
+                            />
+                          </div>
+                          <span className="absolute -bottom-1 -right-1 px-1.5 py-0.5 rounded-md bg-[#4A2C11] border border-[#FACC15] font-mono-num text-[10px] font-extrabold text-[#FEF08A] shadow">
+                            Nv.{survivor.level}
+                          </span>
                         </div>
-                        <span className="absolute -bottom-1.5 -right-1.5 px-1.5 py-0.5 rounded-md bg-[#4A2C11] border border-[#FACC15] font-mono-num text-[10px] font-extrabold text-[#FEF08A] shadow">
-                          Nv.{survivor.level}
-                        </span>
+
+                        {/* Visual Stars (★ to ★★★★★) below portrait */}
+                        <div
+                          className="flex items-center justify-center gap-0.5 px-1.5 py-0.5 rounded-full bg-[#FFFDF7] border border-[#C87D32] shadow-xs"
+                          aria-label={`Rank ${stars} de ${maxSurvivorStars} estrelas`}
+                          title={`Rank ${stars}/${maxSurvivorStars}★ · Multiplicador permanente de eficiência: ×${(1 + (stars - 1) * GAME_BALANCE.economy.survivorTraining.starSpeedBonusPerStar).toFixed(2)}`}
+                        >
+                          {Array.from({ length: maxSurvivorStars }).map((_, idx) => {
+                            const active = idx < stars;
+                            return (
+                              <Star
+                                key={idx}
+                                className={`w-3 h-3 ${
+                                  active
+                                    ? 'fill-amber-400 text-amber-600 drop-shadow-[0_1px_1px_rgba(120,53,15,0.45)]'
+                                    : 'fill-[#E6D2B2] text-[#A47948]'
+                                }`}
+                              />
+                            );
+                          })}
+                        </div>
                       </div>
 
                       <div className="min-w-0 flex-1 space-y-1">
@@ -201,6 +248,18 @@ export const SurvivorsPanel: React.FC<SurvivorsPanelProps> = ({
                           {survivor.name}
                         </h3>
 
+                        <div className="flex items-center gap-1 flex-wrap">
+                          <span className="px-1.5 py-0.5 rounded-md bg-amber-100 border border-amber-600 font-mono-num text-[10px] font-extrabold text-[#6B421B]">
+                            Rank {stars}★ (×
+                            {(
+                              1 +
+                              (stars - 1) *
+                                GAME_BALANCE.economy.survivorTraining.starSpeedBonusPerStar
+                            ).toFixed(2)}{' '}
+                            Efic.)
+                          </span>
+                        </div>
+
                         <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#FFFDF7] border border-[#C87D32] text-[10px] font-extrabold text-emerald-800 max-w-full">
                           <Sparkles className="w-3 h-3 text-amber-600 shrink-0" />
                           <span className="truncate">{getSurvivorBonusPercentLabel(survivor)}</span>
@@ -212,14 +271,15 @@ export const SurvivorsPanel: React.FC<SurvivorsPanelProps> = ({
                       {rarityMeta.charDesc}
                     </p>
 
-                    {/* Training Box */}
-                    <div className="widi-parchment-sub p-2.5 rounded-xl space-y-1.5">
+                    {/* Training & Star Rank Evolution Box */}
+                    <div className="widi-parchment-sub p-2.5 rounded-xl space-y-2">
+                      {/* Level Training */}
                       {isMaxLevel ? (
                         <p className="text-[11px] font-mono-num text-emerald-800 font-extrabold text-center">
-                          Treinamento Máximo (Nv.{maxSurvivorLevel})
+                          Treinamento Nv. Máximo (Nv.{maxSurvivorLevel})
                         </p>
                       ) : (
-                        <>
+                        <div className="space-y-1">
                           <div className="flex items-center justify-between gap-1 text-[11px]">
                             <span className="font-bold text-[#6B421B]">
                               Treinar Nv.{survivor.level} → {survivor.level + 1}
@@ -235,10 +295,42 @@ export const SurvivorsPanel: React.FC<SurvivorsPanelProps> = ({
                             className="btn-tactile w-full py-1.5 px-3 rounded-xl widi-btn-amber disabled:opacity-45 font-extrabold text-xs flex items-center justify-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
                           >
                             <ArrowUpCircle className="w-3.5 h-3.5 shrink-0" />
-                            <span>Treinar (+8% Bônus)</span>
+                            <span>Treinar Nível (+8% Efic.)</span>
                           </button>
-                        </>
+                        </div>
                       )}
+
+                      {/* Star Rank Promotion (Caps + Blueprint) */}
+                      <div className="pt-1.5 border-t border-[#D7B382]/80 space-y-1">
+                        {isMaxStars || !starCost ? (
+                          <p className="text-[11px] font-mono-num text-purple-800 font-extrabold text-center flex items-center justify-center gap-1">
+                            <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-600" />
+                            <span>Rank Estelar Máximo (5★ Épico)</span>
+                          </p>
+                        ) : (
+                          <>
+                            <div className="flex items-center justify-between gap-1 text-[11px]">
+                              <span className="font-bold text-[#6B421B] truncate">
+                                Rank {stars}★ → {nextStarNumber}★{rarityPromotionHint}
+                              </span>
+                              <span className="font-mono-num font-extrabold text-[#4A2C11] shrink-0">
+                                {starCost.caps} Caps · {starCost.blueprint} Proj.
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={(e) => onPromoteSurvivorStar(survivor.id, e)}
+                              disabled={!canPromoteStar}
+                              className="btn-tactile w-full py-1.5 px-3 rounded-xl widi-btn-epic disabled:opacity-45 font-extrabold text-xs flex items-center justify-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
+                            >
+                              <Star className="w-3.5 h-3.5 fill-amber-300 text-amber-200 shrink-0" />
+                              <span>
+                                Evoluir {nextStarNumber}★ (+12% Efic.{rarityPromotionHint})
+                              </span>
+                            </button>
+                          </>
+                        )}
+                      </div>
                     </div>
                   </div>
 
@@ -421,13 +513,30 @@ export const SurvivorsPanel: React.FC<SurvivorsPanelProps> = ({
                       Sobrevivente {rMeta.charLabel}!
                     </span>
 
-                    <div className={`mx-auto w-22 h-22 p-1 rounded-2xl ${frame.ring}`}>
-                      <img
-                        src={SURVIVOR_PORTRAITS[s.survivorClass]}
-                        alt={s.name}
-                        referrerPolicy="no-referrer"
-                        className="w-full h-full rounded-[13px] object-cover bg-[#FFF7E6]"
-                      />
+                    <div className="flex flex-col items-center gap-1.5">
+                      <div className={`mx-auto w-22 h-22 p-1 rounded-2xl ${frame.ring}`}>
+                        <img
+                          src={SURVIVOR_PORTRAITS[s.survivorClass]}
+                          alt={s.name}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full rounded-[13px] object-cover bg-[#FFF7E6]"
+                        />
+                      </div>
+                      <div className="inline-flex items-center justify-center gap-0.5 px-2.5 py-0.5 rounded-full bg-[#FFFDF7] border border-[#C87D32]">
+                        {Array.from({ length: maxSurvivorStars }).map((_, idx) => {
+                          const active = idx < getSurvivorStars(s);
+                          return (
+                            <Star
+                              key={idx}
+                              className={`w-3.5 h-3.5 ${
+                                active
+                                  ? 'fill-amber-400 text-amber-600'
+                                  : 'fill-[#E6D2B2] text-[#A47948]'
+                              }`}
+                            />
+                          );
+                        })}
+                      </div>
                     </div>
 
                     <div>

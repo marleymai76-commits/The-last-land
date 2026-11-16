@@ -237,7 +237,32 @@ export const GAME_BALANCE = {
       expeditionBonusPerLevel: 0.06,
       baseCapsCost: 25,
       baseBreadCost: 1,
+      maxStars: 5,
+      starSpeedBonusPerStar: 0.12, // +12% permanent work efficiency per star above 1★
+      starExpeditionBonusPerStar: 0.06,
+      starUpgradeCosts: {
+        1: { caps: 35, blueprint: 1 }, // 1★ -> 2★
+        2: { caps: 60, blueprint: 1 }, // 2★ -> 3★ (promotes Common -> Rare)
+        3: { caps: 95, blueprint: 2 }, // 3★ -> 4★
+        4: { caps: 140, blueprint: 2 }, // 4★ -> 5★ (promotes Rare -> Epic)
+      } as Record<number, { caps: number; blueprint: number }>,
     },
+    roadsidePrices: {
+      caps: 1,
+      scrap: 1.5,
+      water: 1.5, // 10 Águas = +15 Caps
+      wheat: 1.5,
+      corn: 1.6,
+      tomato: 2,
+      cactus: 2,
+      bread: 4,
+      cloth: 4,
+      mechParts: 5,
+      bolts: 6,
+      metalPlates: 6,
+      blueprint: 15,
+      solarCell: 18,
+    } as Record<ItemId, number>,
     dynamicEvents: {
       minIntervalMs: 120000,
       maxIntervalMs: 240000,
@@ -767,10 +792,10 @@ export const GAME_BALANCE = {
       eraTag: 'Era Industrial · Relíquia',
       rarity: 'rare',
       requiredFragments: 2,
-      bonusLabel: '+5% Eficiência Global',
+      bonusLabel: '-10% Tempo Fabricação (+10% Efic.)',
       description:
-        'Regulador de pulso antigo que acelera plantações, fábricas e coletores de toda a base.',
-      globalSpeedBonusPct: 5,
+        'Regulador de pulso antigo que reduz em 10% o tempo de fabricação e acelera toda a base.',
+      globalSpeedBonusPct: 10,
     },
     hydro_prism: {
       id: 'hydro_prism',

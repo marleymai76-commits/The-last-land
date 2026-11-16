@@ -6,6 +6,7 @@ import {
   FileDown,
   FileUp,
   FolderArchive,
+  Landmark,
   Loader2,
   LogOut,
   Play,
@@ -21,11 +22,12 @@ import {
 import { LEADER_PORTRAITS, LEADERS, RARITIES } from '../config/gameConfig';
 import type { GameState } from '../types/game';
 import { shareOrDownloadFullBackup } from '../utils/fullBackup';
-import { buildBackupJsonFilename, encodeSaveToBase64 } from '../utils/stateHelpers';
+import { buildBackupJsonFilename, encodeSaveToBase64, getMuseumBonuses } from '../utils/stateHelpers';
 
 interface PauseModalProps {
   state: GameState;
   onResume: () => void;
+  onOpenMuseum?: () => void;
   onBackToTitle: () => void;
   onToggleMute: () => void;
   onResetSave: () => void;
@@ -36,6 +38,7 @@ interface PauseModalProps {
 export const PauseModal: React.FC<PauseModalProps> = ({
   state,
   onResume,
+  onOpenMuseum,
   onBackToTitle,
   onToggleMute,
   onResetSave,
@@ -317,6 +320,20 @@ export const PauseModal: React.FC<PauseModalProps> = ({
               <Play className="w-4 h-4 fill-white" />
               <span>Continuar Jogando</span>
             </button>
+
+            {onOpenMuseum && (
+              <button
+                type="button"
+                onClick={onOpenMuseum}
+                className="btn-tactile w-full py-2.5 px-4 rounded-2xl widi-btn-epic font-extrabold text-xs sm:text-sm flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <Landmark className="w-4 h-4 shrink-0" />
+                <span>
+                  Museu de Relíquias ({getMuseumBonuses(state.museumArtifacts).completedCount}/
+                  {getMuseumBonuses(state.museumArtifacts).totalCount} Ativas)
+                </span>
+              </button>
+            )}
 
             <button
               type="button"

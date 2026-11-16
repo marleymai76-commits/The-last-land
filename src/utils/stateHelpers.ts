@@ -136,6 +136,19 @@ export function canFitInSilo(
   return getSiloUsed(inventory) + adding <= getSiloCapacity(siloLevel);
 }
 
+export function getRoadsideSellValue(itemId: ItemId, amount: number): number {
+  if (amount <= 0) return 0;
+  const unitPrice = GAME_BALANCE.economy.roadsidePrices[itemId] ?? 1.5;
+  return Math.max(amount, Math.round(amount * unitPrice));
+}
+
+export function getRoadsideBatchAmount(currentCount: number): number {
+  if (currentCount <= 0) return 0;
+  if (currentCount >= 10) return 10;
+  if (currentCount >= 5) return 5;
+  return currentCount;
+}
+
 export function getSiloUpgradeCost(
   currentSiloLevel: number,
   leaderId: LeaderId = 'common_survivor'
@@ -241,7 +254,10 @@ export function getExpeditionArtifactChance(
           ? 0.22
           : 0;
 
-  const baseTotal = zone.artifactChance + survBonus;
+  // Ensure solar_plant guarantees at least 45% base artifact chance
+  const zoneBaseChance =
+    zoneId === 'solar_plant' ? Math.max(0.45, zone.artifactChance) : zone.artifactChance;
+  const baseTotal = zoneBaseChance + survBonus;
   if (baseTotal <= 0) return 0;
 
   const museumBonus = getMuseumBonuses(museumArtifacts).artifactFindBonusPct / 100;
@@ -259,7 +275,11 @@ export function rollExpeditionArtifact(
     return { artifactId: null, completedNow: false };
   }
 
-  const weights = incomplete.map((cfg) => {
+  // Strictly prioritize uncollected (0 fragments) artifacts first so the player's Museum collection advances visibly!
+  const unstarted = incomplete.filter((cfg) => (currentArtifacts?.[cfg.id] ?? 0) === 0);
+  const candidatePool = unstarted.length > 0 ? unstarted : incomplete;
+
+  const weights = candidatePool.map((cfg) => {
     if (zoneRarity === 'epic') {
       return cfg.rarity === 'epic' ? 2.2 : 1;
     }
@@ -267,11 +287,11 @@ export function rollExpeditionArtifact(
   });
   const totalWeight = weights.reduce((acc, w) => acc + w, 0);
   let roll = Math.random() * totalWeight;
-  let picked = incomplete[incomplete.length - 1];
-  for (let i = 0; i < incomplete.length; i += 1) {
+  let picked = candidatePool[candidatePool.length - 1];
+  for (let i = 0; i < candidatePool.length; i += 1) {
     roll -= weights[i];
     if (roll <= 0) {
-      picked = incomplete[i];
+      picked = candidatePool[i];
       break;
     }
   }
@@ -365,6 +385,31 @@ export function getGeneratorMaxStored(buildingId: BuildingId, plotLevel: number)
   );
 }
 
+export function getSurvivorStars(
+  survivor?: Pick<SurvivorState, 'stars' | 'level' | 'rarity'> | null
+): number {
+  const maxStars = GAME_BALANCE.economy.survivorTraining.maxStars;
+  if (typeof survivor?.stars === 'number' && Number.isFinite(survivor.stars)) {
+    return Math.min(maxStars, Math.max(1, Math.floor(survivor.stars)));
+  }
+  const r = getSurvivorRarity(survivor);
+  const defaultByRarity = r === 'epic' ? 3 : r === 'rare' ? 2 : 1;
+  return Math.min(maxStars, Math.max(1, defaultByRarity));
+}
+
+export function getSurvivorStarUpgradeCost(
+  currentStars: number
+): { caps: number; blueprint: number } | null {
+  const maxStars = GAME_BALANCE.economy.survivorTraining.maxStars;
+  if (currentStars >= maxStars) return null;
+  return (
+    GAME_BALANCE.economy.survivorTraining.starUpgradeCosts[currentStars] ?? {
+      caps: 35 * currentStars,
+      blueprint: currentStars >= 3 ? 2 : 1,
+    }
+  );
+}
+
 export function getSurvivorTrainingCost(
   currentLevel: number,
   rarity: Rarity = 'common'
@@ -385,12 +430,14 @@ export function getSurvivorWorkSpeedBonusPct(survivor: SurvivorState): number {
   const baseBonus = RARITIES.characterBonus[rarity].workSpeedBonus; // 0.15, 0.35, 0.60
   const extraLevels = Math.max(0, (survivor.level ?? 1) - 1);
   const levelBonus = extraLevels * GAME_BALANCE.economy.survivorTraining.speedBonusPerLevel;
-  return Math.round((baseBonus + levelBonus) * 100);
+  const extraStars = Math.max(0, getSurvivorStars(survivor) - 1);
+  const starBonus = extraStars * GAME_BALANCE.economy.survivorTraining.starSpeedBonusPerStar;
+  return Math.round((baseBonus + levelBonus + starBonus) * 100);
 }
 
 export function getSurvivorSpeedMultiplier(survivor: SurvivorState): number {
   const pct = getSurvivorWorkSpeedBonusPct(survivor) / 100;
-  return Math.max(0.32, Number((1 / (1 + pct)).toFixed(3)));
+  return Math.max(0.28, Number((1 / (1 + pct)).toFixed(3)));
 }
 
 export function getSurvivorExpeditionMultiplier(
@@ -403,22 +450,25 @@ export function getSurvivorExpeditionMultiplier(
   const clsBonus = SURVIVOR_CLASSES[survivor.survivorClass].expeditionClassBonus;
   const extraLevels = Math.max(0, (survivor.level ?? 1) - 1);
   const levelBonus = extraLevels * GAME_BALANCE.economy.survivorTraining.expeditionBonusPerLevel;
-  const totalReduction = Math.min(0.68, rarityExpBonus + clsBonus + levelBonus);
-  const baseMult = Math.max(0.32, 1 - totalReduction);
+  const extraStars = Math.max(0, getSurvivorStars(survivor) - 1);
+  const starBonus = extraStars * GAME_BALANCE.economy.survivorTraining.starExpeditionBonusPerStar;
+  const totalReduction = Math.min(0.72, rarityExpBonus + clsBonus + levelBonus + starBonus);
+  const baseMult = Math.max(0.28, 1 - totalReduction);
   const leaderMult = LEADERS[leaderId]?.expeditionMultiplier ?? 1;
   const museumPct = getMuseumBonuses(museumArtifacts).expeditionSpeedBonusPct;
   const museumMult = museumPct > 0 ? Math.max(0.5, 1 - museumPct / 100) : 1;
-  return Math.max(0.24, Number((baseMult * leaderMult * museumMult).toFixed(2)));
+  return Math.max(0.22, Number((baseMult * leaderMult * museumMult).toFixed(2)));
 }
 
 export function getSurvivorBonusPercentLabel(survivor: SurvivorState): string {
   const lvl = survivor.level ?? 1;
+  const stars = getSurvivorStars(survivor);
   const rarity = getSurvivorRarity(survivor);
   const speedPct = getSurvivorWorkSpeedBonusPct(survivor);
   if (survivor.survivorClass === 'explorer') {
     const expPct = Math.round((1 - getSurvivorExpeditionMultiplier(survivor)) * 100);
     const extra = rarity === 'epic' ? ' · +1 Saque' : rarity === 'rare' ? ' · +Projeto' : '';
-    return `-${expPct}% Expedição${extra} · Nv.${lvl}`;
+    return `-${expPct}% Expedição${extra} · ${stars}★ · Nv.${lvl}`;
   }
   const target =
     survivor.survivorClass === 'engineer' ? 'Oficina/Padaria' : 'Plantio & Orvalho';
@@ -428,7 +478,7 @@ export function getSurvivorBonusPercentLabel(survivor: SurvivorState): string {
       : rarity === 'rare'
         ? ' · 15% Econ.'
         : '';
-  return `+${speedPct}% ${target}${trait} · Nv.${lvl}`;
+  return `+${speedPct}% ${target}${trait} · ${stars}★ · Nv.${lvl}`;
 }
 
 export function rollRadioRecruit(
@@ -870,6 +920,7 @@ export function createInitialSurvivors(): SurvivorState[] {
       survivorClass: 'engineer',
       rarity: 'common',
       level: 1,
+      stars: 1,
       assignedPlotIndex: null,
       expeditionId: null,
     },
@@ -879,6 +930,7 @@ export function createInitialSurvivors(): SurvivorState[] {
       survivorClass: 'farmer',
       rarity: 'common',
       level: 1,
+      stars: 1,
       assignedPlotIndex: 6,
       expeditionId: null,
     },
@@ -888,6 +940,7 @@ export function createInitialSurvivors(): SurvivorState[] {
       survivorClass: 'explorer',
       rarity: 'common',
       level: 1,
+      stars: 1,
       assignedPlotIndex: null,
       expeditionId: null,
     },
@@ -1130,6 +1183,86 @@ export function getBuildingSpeedMultiplier(
   return mult;
 }
 
+export function getCombinedPlotSpeedFactor(
+  buildingId: BuildingId,
+  assignedSurvivor: SurvivorState | undefined,
+  plots: PlotTile[],
+  plotLevel = 1,
+  leaderId: LeaderId = 'common_survivor',
+  plotRarity: Rarity = 'common',
+  museumArtifacts?: Partial<Record<ArtifactId, number>> | null
+): number {
+  const mult = getBuildingSpeedMultiplier(
+    buildingId,
+    assignedSurvivor,
+    plots,
+    plotLevel,
+    leaderId,
+    plotRarity,
+    museumArtifacts
+  );
+  return Number((1 / Math.max(0.15, mult)).toFixed(2));
+}
+
+export function isAdvancedBuilding(buildingId: BuildingId): boolean {
+  return buildingId === 'windmill' || buildingId === 'purifier' || buildingId === 'biodome';
+}
+
+export function getDirectEvolutionTargets(currentBuildingId: BuildingId | null): BuildingId[] {
+  if (currentBuildingId === 'farm_plot') {
+    return ['biodome', 'windmill'];
+  }
+  if (currentBuildingId === 'dew_collector') {
+    return ['purifier', 'windmill', 'biodome'];
+  }
+  return [];
+}
+
+export function canReplacePlotWithAdvancedBuilding(
+  plot: Pick<PlotTile, 'kind' | 'buildingId'>,
+  targetBuildingId: BuildingId
+): boolean {
+  if (plot.kind === 'empty') return true;
+  if (plot.kind !== 'building' || !plot.buildingId) return false;
+  return getDirectEvolutionTargets(plot.buildingId).includes(targetBuildingId);
+}
+
+/**
+ * Computes the net cost of evolving an existing farm_plot or dew_collector directly
+ * into an advanced building (windmill, purifier, biodome), crediting 100% of the
+ * base cost and upgrade materials already invested in the existing plot!
+ */
+export function getBuildingEvolutionCost(
+  fromBuildingId: BuildingId,
+  toBuildingId: BuildingId,
+  fromLevel = 1,
+  leaderId: LeaderId = 'common_survivor'
+): Partial<Record<ItemId, number>> {
+  const targetEffective = getEffectiveBuildCost(BUILDINGS[toBuildingId].cost, leaderId);
+  const baseInvested = getEffectiveBuildCost(BUILDINGS[fromBuildingId].cost, leaderId);
+
+  const totalInvested: Partial<Record<ItemId, number>> = { ...baseInvested };
+  for (let lvl = 1; lvl < fromLevel; lvl += 1) {
+    const upgCost = getBuildingUpgradeCost(fromBuildingId, lvl, leaderId);
+    for (const [id, amt] of Object.entries(upgCost)) {
+      if (amt) {
+        totalInvested[id as ItemId] = (totalInvested[id as ItemId] ?? 0) + amt;
+      }
+    }
+  }
+
+  const netCost: Partial<Record<ItemId, number>> = {};
+  for (const [id, amt] of Object.entries(targetEffective)) {
+    if (!amt) continue;
+    const credit = totalInvested[id as ItemId] ?? 0;
+    const remaining = Math.max(0, amt - credit);
+    if (remaining > 0) {
+      netCost[id as ItemId] = remaining;
+    }
+  }
+  return netCost;
+}
+
 export function hasEnoughItems(
   inventory: Record<ItemId, number>,
   cost: Partial<Record<ItemId, number>>
@@ -1210,16 +1343,50 @@ export function migrateAndReconcileGameState(parsed: Partial<GameState>): Loaded
     stormDeposit: p?.stormDeposit ?? null,
   }));
 
+  // Legacy Save Migration: if all 16 plots are still 'common', convert 2 uncleared rubble plots
+  // to 'rare' (Terra Rara) and 1 uncleared rubble plot to 'epic' (Terra Épica), preserving all built/cleared plots.
+  if (mergedPlots.every((p) => getPlotRarity(p) === 'common')) {
+    const unclearedRubbleIndices = mergedPlots
+      .filter((p) => p.kind === 'rubble')
+      .map((p) => p.index);
+    if (unclearedRubbleIndices.length > 0) {
+      // Deterministic spread across uncleared rubble plots so the player discovers Rare & Epic lands
+      const pickOrder = [...unclearedRubbleIndices].sort(
+        (a, b) => ((a * 7 + 3) % 16) - ((b * 7 + 3) % 16)
+      );
+      if (pickOrder[0] !== undefined) {
+        mergedPlots[pickOrder[0]] = { ...mergedPlots[pickOrder[0]], rarity: 'epic' };
+      }
+      if (pickOrder[1] !== undefined) {
+        mergedPlots[pickOrder[1]] = { ...mergedPlots[pickOrder[1]], rarity: 'rare' };
+      }
+      if (pickOrder[2] !== undefined) {
+        mergedPlots[pickOrder[2]] = { ...mergedPlots[pickOrder[2]], rarity: 'rare' };
+      }
+    }
+  }
+
   const mergedSurvivors: SurvivorState[] =
     Array.isArray(parsed.survivors) && parsed.survivors.length > 0
-      ? parsed.survivors.map((s) => ({
-          ...s,
-          rarity:
+      ? parsed.survivors.map((s) => {
+          const baseRarity: Rarity =
             s?.rarity === 'rare' || s?.rarity === 'epic' || s?.rarity === 'common'
               ? s.rarity
-              : 'common',
-          level: typeof s.level === 'number' ? Math.max(1, s.level) : 1,
-        }))
+              : 'common';
+          const stars = getSurvivorStars({
+            stars: s?.stars,
+            level: s?.level,
+            rarity: baseRarity,
+          });
+          const effectiveRarity: Rarity =
+            stars >= 5 ? 'epic' : stars >= 3 && baseRarity === 'common' ? 'rare' : baseRarity;
+          return {
+            ...s,
+            rarity: effectiveRarity,
+            level: typeof s.level === 'number' ? Math.max(1, s.level) : 1,
+            stars,
+          };
+        })
       : defaults.survivors;
 
   const rawEvent =

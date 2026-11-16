@@ -471,11 +471,11 @@ export function createMaterialPalette(
   );
   const rareCurb = reg(
     new THREE.MeshStandardMaterial({
-      color: 0x1d4ed8,
-      emissive: 0x0284c7,
-      emissiveIntensity: 0.28,
-      roughness: 0.35,
-      metalness: 0.28,
+      color: 0x0284c7,
+      emissive: 0x0ea5e9,
+      emissiveIntensity: 0.42,
+      roughness: 0.28,
+      metalness: 0.34,
       flatShading: true,
     })
   );
@@ -484,28 +484,28 @@ export function createMaterialPalette(
       map: textures.oliveGrass,
       color: 0x67e8f9,
       emissive: 0x0369a1,
-      emissiveIntensity: 0.14,
-      roughness: 0.7,
+      emissiveIntensity: 0.18,
+      roughness: 0.68,
       metalness: 0.08,
     })
   );
   const rareCrystal = reg(
     new THREE.MeshStandardMaterial({
-      color: 0x60a5fa,
-      emissive: 0x2563eb,
-      emissiveIntensity: 0.95,
+      color: 0x38bdf8,
+      emissive: 0x0284c7,
+      emissiveIntensity: 1.05,
       roughness: 0.14,
-      metalness: 0.32,
+      metalness: 0.35,
       flatShading: true,
     })
   );
   const epicCurb = reg(
     new THREE.MeshStandardMaterial({
       color: 0x7e22ce,
-      emissive: 0x9333ea,
-      emissiveIntensity: 0.34,
-      roughness: 0.28,
-      metalness: 0.45,
+      emissive: 0xa855f7,
+      emissiveIntensity: 0.48,
+      roughness: 0.24,
+      metalness: 0.48,
       flatShading: true,
     })
   );
@@ -1413,12 +1413,14 @@ export function buildChibiAvatar(
   kind:
     | { type: 'leader'; leaderId: LeaderId }
     | { type: 'survivor'; survivorClass: SurvivorClass },
-  rarityOverride?: Rarity
+  rarityOverride?: Rarity,
+  starsOverride = 1
 ): ChibiAvatarRig {
   const g = new THREE.Group();
   const rarity: Rarity =
     rarityOverride ??
     (kind.type === 'leader' ? LEADERS[kind.leaderId]?.rarity ?? 'common' : 'common');
+  const stars = Math.min(5, Math.max(1, Math.floor(starsOverride || 1)));
 
   let suitColor = 0xd97706;
   let hatColor = 0x78350f;
@@ -1560,7 +1562,7 @@ export function buildChibiAvatar(
     headGroup.add(hatBrim, hatCrown);
   }
 
-  // Leader Crown/Star Marker so Leader stands out while strolling!
+  // Leader Crown/Star Marker or Evolved Survivor Star Halo (★ to ★★★★★)
   if (kind.type === 'leader') {
     const star = new THREE.Mesh(
       new THREE.OctahedronGeometry(0.075, 0),
@@ -1568,6 +1570,22 @@ export function buildChibiAvatar(
     );
     star.position.y = 0.54;
     headGroup.add(star);
+  } else if (stars >= 2) {
+    const starArc = new THREE.Group();
+    starArc.position.y = 0.5;
+    const spread = 0.065;
+    for (let sIdx = 0; sIdx < stars; sIdx += 1) {
+      const offset = (sIdx - (stars - 1) / 2) * spread;
+      const starGem = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.036, 0),
+        stars >= 5 ? mat.epicMote : mat.epicGold
+      );
+      starGem.position.set(offset, Math.abs(offset) * -0.25, 0);
+      starArc.add(starGem);
+    }
+    headGroup.add(starArc);
+    const scaleBoost = 1 + (stars - 1) * 0.03;
+    g.scale.setScalar(scaleBoost);
   }
 
   // Rarity Ground Aura Ring under Chibi Avatar
@@ -1632,6 +1650,19 @@ export function buildPlotRarityDecor(mat: MaterialPalette, rarity: Rarity): Plot
   ];
 
   if (rarity === 'rare') {
+    // 4-sided glowing sapphire border around the plot perimeter
+    const rareBarH = new THREE.BoxGeometry(1.94, 0.04, 0.055);
+    const rareBarV = new THREE.BoxGeometry(0.055, 0.04, 1.94);
+    const rN = new THREE.Mesh(rareBarH, mat.rareCrystal);
+    rN.position.set(0, 0.16, -0.96);
+    const rS = new THREE.Mesh(rareBarH, mat.rareCrystal);
+    rS.position.set(0, 0.16, 0.96);
+    const rW = new THREE.Mesh(rareBarV, mat.rareCrystal);
+    rW.position.set(-0.96, 0.16, 0);
+    const rE = new THREE.Mesh(rareBarV, mat.rareCrystal);
+    rE.position.set(0.96, 0.16, 0);
+    group.add(rN, rS, rW, rE);
+
     corners.forEach(([cx, cz, rot], idx) => {
       const cluster = new THREE.Group();
       cluster.position.set(cx, 0.12, cz);
@@ -1655,17 +1686,17 @@ export function buildPlotRarityDecor(mat: MaterialPalette, rarity: Rarity): Plot
     return { group, crystals, motes };
   }
 
-  // Epic: Runic corner pillars + golden rim trim + floating magic motes
-  const trimBarH = new THREE.BoxGeometry(1.94, 0.035, 0.05);
-  const trimBarV = new THREE.BoxGeometry(0.05, 0.035, 1.94);
+  // Epic: Runic corner pillars + dual purple/golden rim trim + floating magic motes
+  const trimBarH = new THREE.BoxGeometry(1.94, 0.045, 0.06);
+  const trimBarV = new THREE.BoxGeometry(0.06, 0.045, 1.94);
   const tN = new THREE.Mesh(trimBarH, mat.epicGold);
-  tN.position.set(0, 0.16, -0.96);
+  tN.position.set(0, 0.165, -0.96);
   const tS = new THREE.Mesh(trimBarH, mat.epicGold);
-  tS.position.set(0, 0.16, 0.96);
+  tS.position.set(0, 0.165, 0.96);
   const tW = new THREE.Mesh(trimBarV, mat.epicGold);
-  tW.position.set(-0.96, 0.16, 0);
+  tW.position.set(-0.96, 0.165, 0);
   const tE = new THREE.Mesh(trimBarV, mat.epicGold);
-  tE.position.set(0.96, 0.16, 0);
+  tE.position.set(0.96, 0.165, 0);
   group.add(tN, tS, tW, tE);
 
   corners.forEach(([cx, cz], idx) => {
@@ -1699,7 +1730,11 @@ export function buildPlotRarityDecor(mat: MaterialPalette, rarity: Rarity): Plot
   return { group, crystals, motes };
 }
 
-export function buildRubbleGroup(mat: MaterialPalette, variant: number): THREE.Group {
+export function buildRubbleGroup(
+  mat: MaterialPalette,
+  variant: number,
+  hiddenRarity: Rarity = 'common'
+): THREE.Group {
   const g = new THREE.Group();
 
   const mound = new THREE.Mesh(new THREE.ConeGeometry(0.68, 0.22, 7), mat.aridSoil);
@@ -1725,6 +1760,29 @@ export function buildRubbleGroup(mat: MaterialPalette, variant: number): THREE.G
   block.position.set(0.28, 0.14, -0.26);
   block.rotation.y = 0.6;
   g.add(block);
+
+  // Subtle glowing mineral/runic veins peeking out of Rare/Epic rubble plots
+  if (hiddenRarity === 'rare') {
+    const vein1 = new THREE.Mesh(new THREE.OctahedronGeometry(0.12, 0), mat.rareCrystal);
+    vein1.scale.set(0.65, 1.5, 0.65);
+    vein1.position.set(-0.42, 0.18, 0.34);
+    vein1.rotation.set(0.2, 0.5, -0.25);
+    const vein2 = new THREE.Mesh(new THREE.OctahedronGeometry(0.09, 0), mat.rareCrystal);
+    vein2.scale.set(0.6, 1.3, 0.6);
+    vein2.position.set(0.44, 0.15, -0.36);
+    vein2.rotation.set(-0.2, 1.1, 0.22);
+    g.add(vein1, vein2);
+  } else if (hiddenRarity === 'epic') {
+    const rune1 = new THREE.Mesh(new THREE.OctahedronGeometry(0.14, 0), mat.epicGold);
+    rune1.scale.set(0.7, 1.6, 0.7);
+    rune1.position.set(-0.44, 0.22, 0.36);
+    rune1.rotation.set(0.18, 0.7, -0.2);
+    const rune2 = new THREE.Mesh(new THREE.OctahedronGeometry(0.11, 0), mat.epicMote);
+    rune2.scale.set(0.65, 1.4, 0.65);
+    rune2.position.set(0.45, 0.19, -0.38);
+    rune2.rotation.set(-0.22, 1.4, 0.25);
+    g.add(rune1, rune2);
+  }
 
   shadowAll(g);
   return g;

@@ -47,6 +47,7 @@ import type {
   LeaderId,
   OfflineSummary,
   QueuedCraftSlot,
+  Rarity,
   RecipeId,
   ScreenFloatingFeedback,
   ScreenMode,
@@ -65,6 +66,7 @@ import {
   applyMuseumCapsBonus,
   applyXpAndLevelUps,
   canFitInSilo,
+  canReplacePlotWithAdvancedBuilding,
   clearSavedGameState,
   computeFoodTotal,
   computeMaxEnergy,
@@ -75,6 +77,7 @@ import {
   decodeSaveFromBase64,
   generateCargoAirship,
   generateTradeOrder,
+  getBuildingEvolutionCost,
   getBuildingSpeedMultiplier,
   getBuildingUpgradeCost,
   getEffectiveBuildCost,
@@ -87,13 +90,17 @@ import {
   getPlotCraftQueue,
   getPlotLevel,
   getPlotRarity,
+  getRoadsideSellValue,
   getSiloCapacity,
   getSiloUpgradeCost,
   getSiloUsed,
   getSurvivorExpeditionMultiplier,
   getSurvivorRarity,
+  getSurvivorStars,
+  getSurvivorStarUpgradeCost,
   getSurvivorTrainingCost,
   hasEnoughItems,
+  isAdvancedBuilding,
   loadSavedGameState,
   parseAndValidateSaveJson,
   rollExpeditionArtifact,
@@ -914,13 +921,28 @@ export default function App() {
   const handleBuildOnPlot = (plotIndex: number, buildingId: BuildingId) => {
     const b = BUILDINGS[buildingId];
     const plot = gameState.plots[plotIndex];
-    if (!plot || plot.kind !== 'empty') return;
+    if (!plot || !canReplacePlotWithAdvancedBuilding(plot, buildingId)) return;
     if (gameState.level < b.requiredLevel) {
       sfx.error();
       pushToast(`Desbloqueia no Nível ${b.requiredLevel}`, b.name, 'warning');
       return;
     }
-    const effectiveCost = getEffectiveBuildCost(b.cost, gameState.leaderId);
+
+    const isEvolution = plot.kind === 'building' && Boolean(plot.buildingId);
+    const prevBuildingName =
+      isEvolution && plot.buildingId ? BUILDINGS[plot.buildingId].name : null;
+    const preservedLevel = isEvolution ? getPlotLevel(plot) : 1;
+
+    const effectiveCost =
+      isEvolution && plot.buildingId
+        ? getBuildingEvolutionCost(
+            plot.buildingId,
+            buildingId,
+            preservedLevel,
+            gameState.leaderId
+          )
+        : getEffectiveBuildCost(b.cost, gameState.leaderId);
+
     if (!hasEnoughItems(gameState.inventory, effectiveCost)) {
       sfx.error();
       pushToast('Recursos insuficientes', `Faltam materiais para ${b.name}.`, 'error');
@@ -928,6 +950,9 @@ export default function App() {
     }
 
     sfx.build();
+    if (isEvolution) {
+      window.setTimeout(() => sfx.upgrade(), 120);
+    }
     const currentNow = Date.now();
     const xpDisplay = applyLeaderXpBonus(
       b.buildXp,
@@ -937,19 +962,37 @@ export default function App() {
 
     setGameState((prev) => {
       const target = prev.plots[plotIndex];
-      const buildCost = getEffectiveBuildCost(b.cost, prev.leaderId);
-      if (!target || target.kind !== 'empty' || !hasEnoughItems(prev.inventory, buildCost)) {
+      if (!target || !canReplacePlotWithAdvancedBuilding(target, buildingId)) {
         return prev;
       }
+      const targetIsEvo = target.kind === 'building' && Boolean(target.buildingId);
+      const targetLevel = targetIsEvo ? getPlotLevel(target) : 1;
+      const buildCost =
+        targetIsEvo && target.buildingId
+          ? getBuildingEvolutionCost(
+              target.buildingId,
+              buildingId,
+              targetLevel,
+              prev.leaderId
+            )
+          : getEffectiveBuildCost(b.cost, prev.leaderId);
+
+      if (!hasEnoughItems(prev.inventory, buildCost)) {
+        return prev;
+      }
+
+      const assignedSup = target.assignedSurvivorId
+        ? prev.survivors.find((s) => s.id === target.assignedSurvivorId)
+        : undefined;
 
       const nextPlots = [...prev.plots];
       const genMult =
         b.role === 'generator' && b.generatorIntervalSec
           ? getBuildingSpeedMultiplier(
               buildingId,
-              undefined,
+              assignedSup,
               nextPlots,
-              1,
+              targetLevel,
               prev.leaderId,
               getPlotRarity(target),
               prev.museumArtifacts
@@ -960,16 +1003,18 @@ export default function App() {
         ...target,
         kind: 'building',
         buildingId,
-        level: 1,
+        level: targetLevel,
         crop: null,
         craft: null,
+        craftQueue: [],
+        readyCrafts: [],
         generator:
           b.role === 'generator' && b.generatorIntervalSec
             ? {
                 lastCycleAt: currentNow,
                 cycleMs: Math.max(4500, Math.round(b.generatorIntervalSec * 1000 * genMult)),
                 storedCycles: 0,
-                maxStored: getGeneratorMaxStored(buildingId, 1),
+                maxStored: getGeneratorMaxStored(buildingId, targetLevel),
               }
             : null,
       };
@@ -1004,9 +1049,19 @@ export default function App() {
     setSelectedPlotIndex(plotIndex);
     setInspectEmptyFarmPlot(null);
     pushMultiFloat(plotIndex, [
-      { text: `${b.name}!`, tone: 'emerald' },
+      {
+        text: isEvolution ? `Evoluído: ${b.name}!` : `${b.name}!`,
+        tone: 'emerald',
+      },
       { text: `+${xpDisplay} XP`, tone: 'amber' },
     ]);
+    if (isEvolution && prevBuildingName) {
+      pushToast(
+        `${prevBuildingName} evoluído para ${b.name}!`,
+        `100% do investimento anterior foi aproveitado (Nível ${preservedLevel} mantido).`,
+        'success'
+      );
+    }
     if (buildingId === 'dew_collector') {
       triggerTip('first_dew_collector');
     } else if (buildingId === 'furnace' || buildingId === 'workbench') {
@@ -1845,12 +1900,14 @@ export default function App() {
 
     const existingNames = new Set(gameState.survivors.map((s) => s.name));
     const rolled = rollRadioRecruit(existingNames, gameState.survivors.length);
+    const initialStars = rolled.rarity === 'epic' ? 3 : rolled.rarity === 'rare' ? 2 : 1;
     const newSurvivor: SurvivorState = {
       id: `surv_${Date.now()}_${seqRef.current++}`,
       name: rolled.name,
       survivorClass: rolled.survivorClass,
       rarity: rolled.rarity,
       level: 1,
+      stars: initialStars,
       assignedPlotIndex: null,
       expeditionId: null,
     };
@@ -1875,12 +1932,12 @@ export default function App() {
 
     const rarityLabel = RARITIES.meta[rolled.rarity].charLabel;
     pushScreenFloat(
-      `+${rolled.name} (${rarityLabel})!`,
+      `+${rolled.name} (${rarityLabel} · ${initialStars}★)!`,
       rolled.rarity === 'epic' ? 'sky' : rolled.rarity === 'rare' ? 'emerald' : 'amber',
       { x: e.clientX, y: e.clientY }
     );
     pushToast(
-      `${rolled.name} (${rarityLabel}) recrutado!`,
+      `${rolled.name} (${rarityLabel} · ${initialStars}★) recrutado!`,
       `${SURVIVOR_CLASSES[rolled.survivorClass].label} · ${RARITIES.meta[rolled.rarity].charDesc}`,
       rolled.rarity === 'common' ? 'info' : 'success'
     );
@@ -1965,6 +2022,125 @@ export default function App() {
     pushToast(
       `${survivor.name} evoluiu para Nível ${nextLevel}!`,
       'Bônus passivo ampliado.',
+      'success'
+    );
+  };
+
+  const handlePromoteSurvivorStar = (
+    survivorId: string,
+    e: React.MouseEvent<HTMLButtonElement>
+  ) => {
+    const survivor = gameState.survivors.find((s) => s.id === survivorId);
+    const maxStars = GAME_BALANCE.economy.survivorTraining.maxStars;
+    if (!survivor) return;
+
+    const currentStars = getSurvivorStars(survivor);
+    if (currentStars >= maxStars) return;
+
+    const starCost = getSurvivorStarUpgradeCost(currentStars);
+    if (!starCost) return;
+
+    if (
+      gameState.inventory.caps < starCost.caps ||
+      (gameState.inventory.blueprint ?? 0) < starCost.blueprint
+    ) {
+      sfx.error();
+      pushToast(
+        'Recursos insuficientes',
+        `Precisa de ${starCost.caps} Caps e ${starCost.blueprint} Projeto(s) Antigo(s).`,
+        'warning'
+      );
+      return;
+    }
+
+    const nextStars = currentStars + 1;
+    const prevRarity = getSurvivorRarity(survivor);
+    const nextRarity: Rarity =
+      nextStars >= 5
+        ? 'epic'
+        : nextStars >= 3 && prevRarity === 'common'
+          ? 'rare'
+          : prevRarity;
+    const rarityUpgraded = nextRarity !== prevRarity;
+
+    sfx.levelUp();
+
+    setGameState((prev) => {
+      const target = prev.survivors.find((s) => s.id === survivorId);
+      if (!target) return prev;
+      const curStars = getSurvivorStars(target);
+      if (curStars >= maxStars) return prev;
+      const cost = getSurvivorStarUpgradeCost(curStars);
+      if (
+        !cost ||
+        prev.inventory.caps < cost.caps ||
+        (prev.inventory.blueprint ?? 0) < cost.blueprint
+      ) {
+        return prev;
+      }
+
+      const targetNextStars = curStars + 1;
+      const targetPrevRarity = getSurvivorRarity(target);
+      const targetNextRarity: Rarity =
+        targetNextStars >= 5
+          ? 'epic'
+          : targetNextStars >= 3 && targetPrevRarity === 'common'
+            ? 'rare'
+            : targetPrevRarity;
+
+      const nextSurvivors = prev.survivors.map((s) =>
+        s.id === survivorId
+          ? { ...s, stars: targetNextStars, rarity: targetNextRarity }
+          : s
+      );
+
+      let nextPlots = prev.plots;
+      if (target.assignedPlotIndex !== null) {
+        const assignedPlot = prev.plots[target.assignedPlotIndex];
+        if (assignedPlot?.generator && assignedPlot.buildingId) {
+          const bCfg = BUILDINGS[assignedPlot.buildingId];
+          const updatedSurv = nextSurvivors.find((s) => s.id === survivorId);
+          if (bCfg.generatorIntervalSec && updatedSurv) {
+            const mult = getBuildingSpeedMultiplier(
+              assignedPlot.buildingId,
+              updatedSurv,
+              prev.plots,
+              getPlotLevel(assignedPlot),
+              prev.leaderId,
+              getPlotRarity(assignedPlot),
+              prev.museumArtifacts
+            );
+            nextPlots = [...prev.plots];
+            nextPlots[assignedPlot.index] = {
+              ...assignedPlot,
+              generator: {
+                ...assignedPlot.generator,
+                cycleMs: Math.max(4500, Math.round(bCfg.generatorIntervalSec * 1000 * mult)),
+              },
+            };
+          }
+        }
+      }
+
+      return {
+        ...prev,
+        inventory: subtractItems(prev.inventory, cost),
+        survivors: nextSurvivors,
+        plots: nextPlots,
+      };
+    });
+
+    const rarityNote = rarityUpgraded
+      ? ` · Raridade evoluída para ${RARITIES.meta[nextRarity].charLabel}!`
+      : '';
+    pushScreenFloat(
+      `${survivor.name} → ${'★'.repeat(nextStars)}${rarityUpgraded ? ` (${RARITIES.meta[nextRarity].charLabel})` : ''}!`,
+      nextRarity === 'epic' ? 'sky' : 'emerald',
+      { x: e.clientX, y: e.clientY }
+    );
+    pushToast(
+      `${survivor.name} alcançou ${nextStars}★!`,
+      `+12% Eficiência permanente no trabalho${rarityNote}`,
       'success'
     );
   };
@@ -2159,6 +2335,15 @@ export default function App() {
       return;
     }
 
+    // 60% guaranteed chance to find an uncollected Old World Artifact in the Airship Chest!
+    let foundAirshipArtifact: ArtifactId | null = null;
+    let completedAirshipArtifact = false;
+    if (Math.random() < 0.6) {
+      const rolledArt = rollExpeditionArtifact('rare', gameState.museumArtifacts);
+      foundAirshipArtifact = rolledArt.artifactId;
+      completedAirshipArtifact = rolledArt.completedNow;
+    }
+
     const boostedShipCaps = applyMuseumCapsBonus(
       ship.rewards.caps ?? 0,
       gameState.museumArtifacts
@@ -2173,6 +2358,11 @@ export default function App() {
       gameState.museumArtifacts
     );
     sfx.questComplete();
+    if (completedAirshipArtifact) {
+      window.setTimeout(() => sfx.levelUp(), 160);
+    } else if (foundAirshipArtifact) {
+      window.setTimeout(() => sfx.upgrade(), 140);
+    }
     const currentNow = Date.now();
 
     setGameState((prev) => {
@@ -2180,8 +2370,26 @@ export default function App() {
       if (curShip.status !== 'ready_to_claim') return prev;
       if (!canFitInSilo(prev.inventory, prev.siloLevel, curShip.rewards)) return prev;
 
-      const xpRes = applyXpAndLevelUps(prev, curShip.rewardXp, currentNow);
-      const shipCaps = applyMuseumCapsBonus(curShip.rewards.caps ?? 0, prev.museumArtifacts);
+      let nextMuseum = prev.museumArtifacts
+        ? { ...prev.museumArtifacts }
+        : createInitialMuseumArtifacts();
+      if (foundAirshipArtifact) {
+        const cfg = ARTIFACTS[foundAirshipArtifact];
+        nextMuseum = {
+          ...nextMuseum,
+          [foundAirshipArtifact]: Math.min(
+            cfg.requiredFragments,
+            (nextMuseum[foundAirshipArtifact] ?? 0) + 1
+          ),
+        };
+      }
+
+      const xpRes = applyXpAndLevelUps(
+        { ...prev, museumArtifacts: nextMuseum },
+        curShip.rewardXp,
+        currentNow
+      );
+      const shipCaps = applyMuseumCapsBonus(curShip.rewards.caps ?? 0, nextMuseum);
       const nextInv = addItems(prev.inventory, {
         ...curShip.rewards,
         caps: shipCaps + xpRes.bonusCaps,
@@ -2190,6 +2398,7 @@ export default function App() {
       return {
         ...prev,
         inventory: nextInv,
+        museumArtifacts: nextMuseum,
         gems: (prev.gems ?? 0) + xpRes.bonusGems,
         level: xpRes.level,
         xp: xpRes.xp,
@@ -2197,6 +2406,11 @@ export default function App() {
         energy: xpRes.energy,
         lastEnergyAt: xpRes.lastEnergyAt,
         cargoAirship: generateCargoAirship(xpRes.level),
+        stats: {
+          ...prev.stats,
+          artifactsFound:
+            (prev.stats.artifactsFound ?? 0) + (foundAirshipArtifact ? 1 : 0),
+        },
       };
     });
 
@@ -2205,6 +2419,27 @@ export default function App() {
       .join(' · ');
     pushScreenFloat(`+${xpDisplay} XP · Carga Resgatada!`, 'sky');
     pushToast('Carga do Dirigível recebida!', summary, 'success');
+
+    if (foundAirshipArtifact) {
+      const artCfg = ARTIFACTS[foundAirshipArtifact];
+      const nextCount = Math.min(
+        artCfg.requiredFragments,
+        (gameState.museumArtifacts?.[foundAirshipArtifact] ?? 0) + 1
+      );
+      if (completedAirshipArtifact) {
+        pushToast(
+          `Relíquia Completa no Baú do Dirigível: ${artCfg.name}!`,
+          `Bônus permanente ativo no Museu: ${artCfg.bonusLabel}`,
+          'success'
+        );
+      } else {
+        pushToast(
+          `Artefato do Dirigível: ${artCfg.name}!`,
+          `Fragmento ${nextCount}/${artCfg.requiredFragments} adicionado ao Museu do Oásis!`,
+          'info'
+        );
+      }
+    }
   };
 
   // Silo / Warehouse Upgrade & Surplus Recycling Handlers
@@ -2260,14 +2495,25 @@ export default function App() {
 
   const handleRecycleItem = (itemId: ItemId, amount: number) => {
     if (!ITEMS[itemId]?.storesInSilo || (gameState.inventory[itemId] ?? 0) < amount) return;
-    sfx.click();
+    const capsGain = getRoadsideSellValue(itemId, amount);
+    sfx.purchase();
     setGameState((prev) => {
       if ((prev.inventory[itemId] ?? 0) < amount) return prev;
       let nextInv = subtractItems(prev.inventory, { [itemId]: amount });
-      nextInv = addItems(nextInv, { caps: amount });
+      nextInv = addItems(nextInv, { caps: capsGain });
       return { ...prev, inventory: nextInv };
     });
-    pushScreenFloat(`+${amount} Cap`, 'amber');
+    pushScreenFloat(
+      `+${capsGain} Caps (-${amount} ${ITEMS[itemId].shortName})`,
+      'emerald'
+    );
+    if (amount >= 5) {
+      pushToast(
+        `Vendido na Banca do Silo!`,
+        `-${amount} ${ITEMS[itemId].name} → +${capsGain} Caps (${amount} espaços liberados).`,
+        'success'
+      );
+    }
   };
 
   const handleStartExpedition = (zoneId: ZoneId, survivorId: string) => {
@@ -2767,13 +3013,17 @@ export default function App() {
     }
 
     if (pendingBuildId) {
-      if (plot.kind === 'empty') {
+      if (canReplacePlotWithAdvancedBuilding(plot, pendingBuildId)) {
         handleBuildOnPlot(index, pendingBuildId);
       } else {
         sfx.error();
         pushToast(
-          'Escolha um terreno limpo',
-          'Lotes com entulho ou prédios não aceitam construção.',
+          isAdvancedBuilding(pendingBuildId)
+            ? 'Escolha um terreno limpo ou Horta/Coletor'
+            : 'Escolha um terreno limpo',
+          isAdvancedBuilding(pendingBuildId)
+            ? 'Estruturas avançadas podem ser construídas em lotes vazios ou evoluir Hortas e Coletores.'
+            : 'Lotes com entulho ou prédios não aceitam construção.',
           'warning'
         );
       }
@@ -2861,20 +3111,31 @@ export default function App() {
 
     const existingNames = new Set(gameState.survivors.map((s) => s.name));
     const rolled = rollShopCapsuleSurvivor(mode, existingNames, gameState.survivors.length);
+    const initialStars = rolled.rarity === 'epic' ? 3 : rolled.rarity === 'rare' ? 2 : 1;
     const newSurvivor: SurvivorState = {
       id: `surv_${Date.now()}_${seqRef.current++}`,
       name: rolled.name,
       survivorClass: rolled.survivorClass,
       rarity: rolled.rarity,
       level: 1,
+      stars: initialStars,
       assignedPlotIndex: null,
       expeditionId: null,
     };
 
+    // Elite Capsule grants a 60% chance to also discover an uncollected Museum Artifact!
+    let foundEliteArtifact: ArtifactId | null = null;
+    let completedEliteArtifact = false;
+    if (mode === 'elite' && Math.random() < 0.6) {
+      const rolledArt = rollExpeditionArtifact('epic', gameState.museumArtifacts);
+      foundEliteArtifact = rolledArt.artifactId;
+      completedEliteArtifact = rolledArt.completedNow;
+    }
+
     sfx.purchase();
-    if (rolled.rarity === 'epic') {
+    if (rolled.rarity === 'epic' || completedEliteArtifact) {
       window.setTimeout(() => sfx.levelUp(), 160);
-    } else if (rolled.rarity === 'rare') {
+    } else if (rolled.rarity === 'rare' || foundEliteArtifact) {
       window.setTimeout(() => sfx.questComplete(), 160);
     }
 
@@ -2882,6 +3143,23 @@ export default function App() {
       if (prev.survivors.length >= computeSurvivorCapacity(prev.plots)) return prev;
       if (useGems && (prev.gems ?? 0) < costAmount) return prev;
       if (!useGems && prev.inventory.caps < costAmount) return prev;
+
+      let nextMuseum = prev.museumArtifacts
+        ? { ...prev.museumArtifacts }
+        : createInitialMuseumArtifacts();
+      if (foundEliteArtifact) {
+        const cfg = ARTIFACTS[foundEliteArtifact];
+        nextMuseum = {
+          ...nextMuseum,
+          [foundEliteArtifact]: Math.min(
+            cfg.requiredFragments,
+            (nextMuseum[foundEliteArtifact] ?? 0) + 1
+          ),
+        };
+      }
+
+      const maxEnergy = computeMaxEnergy(prev.level, prev.plots, nextMuseum);
+
       return {
         ...prev,
         gems: useGems ? (prev.gems ?? 0) - costAmount : prev.gems ?? 0,
@@ -2889,16 +3167,47 @@ export default function App() {
           ? prev.inventory
           : subtractItems(prev.inventory, { caps: costAmount }),
         survivors: [...prev.survivors, newSurvivor],
+        museumArtifacts: nextMuseum,
+        maxEnergy,
+        stats: {
+          ...prev.stats,
+          artifactsFound:
+            (prev.stats.artifactsFound ?? 0) + (foundEliteArtifact ? 1 : 0),
+        },
       };
     });
 
     const rarityLabel = RARITIES.meta[rolled.rarity].charLabel;
-    pushScreenFloat(`+${rolled.name} (${rarityLabel})!`, rolled.rarity === 'epic' ? 'sky' : 'emerald');
+    pushScreenFloat(
+      `+${rolled.name} (${rarityLabel} · ${initialStars}★)!`,
+      rolled.rarity === 'epic' ? 'sky' : 'emerald'
+    );
     pushToast(
-      `Cápsula aberta: ${rolled.name} (${rarityLabel})!`,
+      `Cápsula aberta: ${rolled.name} (${rarityLabel} · ${initialStars}★)!`,
       `${SURVIVOR_CLASSES[rolled.survivorClass].label} · ${RARITIES.meta[rolled.rarity].charDesc}`,
       rolled.rarity === 'common' ? 'info' : 'success'
     );
+
+    if (foundEliteArtifact) {
+      const artCfg = ARTIFACTS[foundEliteArtifact];
+      const nextCount = Math.min(
+        artCfg.requiredFragments,
+        (gameState.museumArtifacts?.[foundEliteArtifact] ?? 0) + 1
+      );
+      if (completedEliteArtifact) {
+        pushToast(
+          `Relíquia Completa na Cápsula de Elite: ${artCfg.name}!`,
+          `Bônus permanente ativo no Museu: ${artCfg.bonusLabel}`,
+          'success'
+        );
+      } else {
+        pushToast(
+          `Artefato na Cápsula de Elite: ${artCfg.name}!`,
+          `Fragmento ${nextCount}/${artCfg.requiredFragments} adicionado ao Museu do Oásis!`,
+          'info'
+        );
+      }
+    }
     return newSurvivor;
   };
 
@@ -2926,13 +3235,49 @@ export default function App() {
       return false;
     }
 
+    // 60% chance to also uncover an uncollected Old World Artifact fragment for the Oasis Museum!
+    let foundChestArtifact: ArtifactId | null = null;
+    let completedChestArtifact = false;
+    if (Math.random() < 0.6) {
+      const rolledArt = rollExpeditionArtifact('rare', gameState.museumArtifacts);
+      foundChestArtifact = rolledArt.artifactId;
+      completedChestArtifact = rolledArt.completedNow;
+    }
+
     sfx.purchase();
     setGameState((prev) => {
       if (prev.inventory.caps < capsCost) return prev;
       if (!canFitInSilo(prev.inventory, prev.siloLevel, gains)) return prev;
       let nextInv = subtractItems(prev.inventory, { caps: capsCost });
       nextInv = addItems(nextInv, gains);
-      return { ...prev, inventory: nextInv };
+
+      let nextMuseum = prev.museumArtifacts
+        ? { ...prev.museumArtifacts }
+        : createInitialMuseumArtifacts();
+      if (foundChestArtifact) {
+        const cfg = ARTIFACTS[foundChestArtifact];
+        nextMuseum = {
+          ...nextMuseum,
+          [foundChestArtifact]: Math.min(
+            cfg.requiredFragments,
+            (nextMuseum[foundChestArtifact] ?? 0) + 1
+          ),
+        };
+      }
+
+      const maxEnergy = computeMaxEnergy(prev.level, prev.plots, nextMuseum);
+
+      return {
+        ...prev,
+        inventory: nextInv,
+        museumArtifacts: nextMuseum,
+        maxEnergy,
+        stats: {
+          ...prev.stats,
+          artifactsFound:
+            (prev.stats.artifactsFound ?? 0) + (foundChestArtifact ? 1 : 0),
+        },
+      };
     });
 
     const summary = Object.entries(gains)
@@ -2940,6 +3285,24 @@ export default function App() {
       .join(' · ');
     pushScreenFloat(summary, 'sky');
     pushToast('Baú de Construtor aberto!', summary, 'success');
+
+    if (foundChestArtifact) {
+      const artCfg = ARTIFACTS[foundChestArtifact];
+      if (completedChestArtifact) {
+        window.setTimeout(() => sfx.levelUp(), 160);
+        pushToast(
+          `Relíquia Completa no Baú: ${artCfg.name}!`,
+          `Bônus permanente ativo no Museu: ${artCfg.bonusLabel}`,
+          'success'
+        );
+      } else {
+        pushToast(
+          `Fragmento de Relíquia no Baú: ${artCfg.name}!`,
+          'Confira o progresso no Museu de Relíquias do Oásis.',
+          'info'
+        );
+      }
+    }
     return true;
   };
 
@@ -3420,6 +3783,7 @@ export default function App() {
               setBuildTargetPlot(idx);
               setOverlayModal('build');
             }}
+            onEvolveBuildingPlot={handleBuildOnPlot}
             onUpgradePlotRarity={handleUpgradePlotRarity}
             onPlantCrop={handlePlantCrop}
             onHarvestCrop={handleHarvestCrop}
@@ -3461,8 +3825,12 @@ export default function App() {
               setPendingBuildId(buildingId);
               setOverlayModal(null);
               pushToast(
-                'Escolha um lote limpo',
-                `Clique no terreno onde deseja construir ${BUILDINGS[buildingId].name}.`,
+                isAdvancedBuilding(buildingId)
+                  ? 'Escolha um lote limpo ou Horta/Coletor para evoluir'
+                  : 'Escolha um lote limpo',
+                isAdvancedBuilding(buildingId)
+                  ? `Clique em um lote vazio ou em uma Horta/Coletor existente para evoluir para ${BUILDINGS[buildingId].name} sem perder seu investimento.`
+                  : `Clique no terreno onde deseja construir ${BUILDINGS[buildingId].name}.`,
                 'info'
               );
             }
@@ -3477,6 +3845,7 @@ export default function App() {
           onAssignSurvivor={handleAssignSurvivor}
           onRadioRecruit={handleRadioRecruit}
           onTrainSurvivor={handleTrainSurvivor}
+          onPromoteSurvivorStar={handlePromoteSurvivorStar}
           onGoToExpeditions={() => {
             sfx.click();
             setQuestSection('expeditions');
@@ -3546,6 +3915,14 @@ export default function App() {
           onResume={() => {
             sfx.click();
             setScreen('PLAYING');
+          }}
+          onOpenMuseum={() => {
+            sfx.click();
+            setScreen('PLAYING');
+            setSelectedPlotIndex(null);
+            setInspectEmptyFarmPlot(null);
+            setQuestSection('museum');
+            setOverlayModal('order_board');
           }}
           onBackToTitle={handleSaveAndExitToTitle}
           onToggleMute={handleToggleMute}
